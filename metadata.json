@@ -1,0 +1,6 @@
+{
+  "name": "NativeLinux",
+  "description": "Device compatibility checker, root-verified Debian ARM64 installer, chroot execution manager, and XFCE session controller.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

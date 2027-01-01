@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">NativeLinux</string>
+    <string name="app_subtitle">Debian ARM64 &amp; XFCE Control Console</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_compatibility">Compatibility</string>
+    <string name="nav_install">Install Debian</string>
+    <string name="nav_xfce">XFCE Desktop</string>
+    <string name="nav_terminal">Terminal</string>
+    <string name="nav_storage">Storage</string>
+    <string name="nav_logs">Logs</string>
+    <string name="nav_settings">Settings</string>
+    <string name="banner_honesty_title">Honest Hardware &amp; Kernel Reporting</string>
+    <string name="cd_app_emblem">NativeLinux emblem</string>
+    <string name="cd_open_navigation">Open navigation drawer</string>
+    <string name="cd_refresh_probe">Refresh device diagnostics</string>
+    <string name="cd_hero_banner">Dark geometric Linux console banner</string>
+    <string name="cd_xfce_wallpaper">Planned Debian XFCE desktop wallpaper asset</string>
+</resources>
