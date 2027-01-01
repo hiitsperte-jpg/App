@@ -71,4 +71,25 @@ class TerminalSessionEngine(private val rootManager: RootManager) {
         """.trimIndent()
         return rootManager.executeRootCommand(wrapped, timeoutSeconds, preferredSuPath)
     }
+
+    suspend fun executeInNamespaceOrChroot(
+        nsPid: Int?,
+        chrootPath: String,
+        command: String,
+        timeoutSeconds: Int,
+        preferredSuPath: String?
+    ): ShellResult {
+        if (nsPid == null || nsPid <= 0) {
+            return executeChroot(chrootPath, command, timeoutSeconds, preferredSuPath)
+        }
+        val escaped = command.replace("'", "'\"'\"'")
+        val wrapped = """
+            if kill -0 $nsPid 2>/dev/null && command -v nsenter >/dev/null 2>&1; then
+              nsenter -t $nsPid -m -u -i -p -- chroot "$chrootPath" /usr/bin/env -i HOME=/root TERM=xterm-256color PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c '$escaped'
+            else
+              chroot "$chrootPath" /usr/bin/env -i HOME=/root TERM=xterm-256color PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c '$escaped'
+            fi
+        """.trimIndent()
+        return rootManager.executeRootCommand(wrapped, timeoutSeconds, preferredSuPath)
+    }
 }

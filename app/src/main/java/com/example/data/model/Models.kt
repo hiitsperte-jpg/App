@@ -232,3 +232,95 @@ data class PendingPrivilegedAction(
     val riskNotice: String = "Never touches /boot, bootloader, /system, or Android user data.",
     val onConfirm: () -> Unit
 )
+
+data class KernelModuleInfo(
+    val name: String,
+    val sizeBytes: Long,
+    val refCount: Int,
+    val dependencies: String,
+    val state: String
+)
+
+enum class DriverAvailability {
+    AVAILABLE,
+    ROOT_REQUIRED,
+    USERSPACE_PKG,
+    NOT_FOUND
+}
+
+data class DriverNodeInfo(
+    val id: String,
+    val subsystem: String,
+    val name: String,
+    val devicePath: String,
+    val availability: DriverAvailability,
+    val details: String,
+    val recommendedBind: Boolean
+)
+
+data class DriverPackageGroup(
+    val id: String,
+    val title: String,
+    val description: String,
+    val packages: List<String>,
+    val categoryTag: String
+)
+
+data class NamespaceConfig(
+    val hostname: String = "nativelinux",
+    val useMountNs: Boolean = true,
+    val useUtsNs: Boolean = true,
+    val useIpcNs: Boolean = true,
+    val usePidNs: Boolean = true,
+    val useNetNs: Boolean = false,       // Off by default so container shares Android Wi-Fi/DNS
+    val useCgroupNs: Boolean = false,    // Off by default on Android kernels without delegation
+    val useUserNs: Boolean = false,      // Often disabled in Android kernels
+    val bindDrmGpu: Boolean = true,
+    val bindFramebuffer: Boolean = true,
+    val bindAudioSnd: Boolean = true,
+    val bindInputEvents: Boolean = true,
+    val bindDevShm: Boolean = true,
+    val startDbus: Boolean = true,
+    val autoAttemptXfce: Boolean = true
+)
+
+enum class BootStageStatus {
+    PENDING,
+    RUNNING,
+    OK,
+    SKIPPED,
+    WARN,
+    FAILED
+}
+
+data class BootStage(
+    val id: String,
+    val index: Int,
+    val title: String,
+    val status: BootStageStatus,
+    val detail: String
+)
+
+data class BootSessionState(
+    val isBooting: Boolean = false,
+    val isRunning: Boolean = false,
+    val activePid: Int? = null,
+    val activeNamespaces: List<String> = emptyList(),
+    val bootMethod: String = "Not booted",
+    val stages: List<BootStage> = emptyList(),
+    val lastOutput: String? = null,
+    val lastError: String? = null,
+    val lastAttemptAt: Long? = null
+)
+
+data class DriverReport(
+    val modulesReadable: Boolean,
+    val loadedModules: List<KernelModuleInfo>,
+    val driverNodes: List<DriverNodeInfo>,
+    val unshareBinaryPath: String?,
+    val nsenterBinaryPath: String?,
+    val busyboxBinaryPath: String?,
+    val supportedUnshareFlags: List<String>,
+    val scannedAt: Long
+)
+

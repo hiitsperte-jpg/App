@@ -5,6 +5,7 @@ import com.example.data.db.AppDatabase
 import com.example.data.db.LogRepository
 import com.example.data.prefs.SettingsRepository
 import com.example.engine.DeviceProbeEngine
+import com.example.engine.DriversEngine
 import com.example.engine.InstallEngine
 import com.example.engine.RecoveryEngine
 import com.example.engine.RootManager
@@ -18,6 +19,7 @@ class AppContainer(context: Context) {
     val settingsRepository = SettingsRepository(appContext)
     val rootManager = RootManager()
     val probeEngine = DeviceProbeEngine(appContext)
+    val driversEngine = DriversEngine()
     val installEngine = InstallEngine(appContext)
     val recoveryEngine = RecoveryEngine(appContext)
     val terminalEngine = TerminalSessionEngine(rootManager)

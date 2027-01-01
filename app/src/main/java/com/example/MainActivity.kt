@@ -17,6 +17,7 @@ import com.example.ui.navigation.AppDestination
 import com.example.ui.navigation.NativeLinuxScaffold
 import com.example.ui.screens.CompatibilityScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.DriversAndBootScreen
 import com.example.ui.screens.InstallDebianScreen
 import com.example.ui.screens.LogsScreen
 import com.example.ui.screens.SettingsScreen
@@ -56,6 +57,9 @@ private fun NativeLinuxRootHost(viewModel: NativeLinuxViewModel) {
     val installState by viewModel.installState.collectAsStateWithLifecycle()
     val artifacts by viewModel.artifacts.collectAsStateWithLifecycle()
     val selectedPreset by viewModel.selectedPreset.collectAsStateWithLifecycle()
+    val driverReport by viewModel.driverReport.collectAsStateWithLifecycle()
+    val namespaceConfig by viewModel.namespaceConfig.collectAsStateWithLifecycle()
+    val bootState by viewModel.bootState.collectAsStateWithLifecycle()
     val integrity by viewModel.integrityReport.collectAsStateWithLifecycle()
     val lastXfceOutput by viewModel.lastXfceAttemptOutput.collectAsStateWithLifecycle()
     val lastRecoveryMessage by viewModel.lastRecoveryMessage.collectAsStateWithLifecycle()
@@ -79,8 +83,26 @@ private fun NativeLinuxRootHost(viewModel: NativeLinuxViewModel) {
                 AppDestination.DASHBOARD -> DashboardScreen(
                     report = report,
                     rootState = rootState,
+                    bootState = bootState,
                     artifacts = artifacts,
+                    onBootLinux = viewModel::bootLinuxWithNamespaces,
+                    onStopLinux = viewModel::stopLinuxNamespace,
                     onRequestRoot = viewModel::requestRootAccessWithConfirmation,
+                    onNavigate = viewModel::navigateTo
+                )
+                AppDestination.DRIVERS -> DriversAndBootScreen(
+                    settings = settings,
+                    rootState = rootState,
+                    driverReport = driverReport,
+                    namespaceConfig = namespaceConfig,
+                    bootState = bootState,
+                    driverGroups = viewModel.driverPackageGroups,
+                    onUpdateNamespaceConfig = viewModel::updateNamespaceConfig,
+                    onBootLinux = viewModel::bootLinuxWithNamespaces,
+                    onStopLinux = viewModel::stopLinuxNamespace,
+                    onRequestRoot = viewModel::requestRootAccessWithConfirmation,
+                    onInstallDriverGroup = viewModel::installDriverPackageGroup,
+                    onPreviewScript = viewModel::previewScript,
                     onNavigate = viewModel::navigateTo
                 )
                 AppDestination.COMPATIBILITY -> CompatibilityScreen(

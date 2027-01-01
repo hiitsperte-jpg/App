@@ -7,10 +7,16 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppContainer
 import com.example.data.db.LogEntryEntity
 import com.example.data.model.AppSettings
+import com.example.data.model.BootSessionState
+import com.example.data.model.BootStage
+import com.example.data.model.BootStageStatus
 import com.example.data.model.DeviceReport
+import com.example.data.model.DriverPackageGroup
+import com.example.data.model.DriverReport
 import com.example.data.model.InstallStepState
 import com.example.data.model.LogCategory
 import com.example.data.model.LogSeverity
+import com.example.data.model.NamespaceConfig
 import com.example.data.model.PendingPrivilegedAction
 import com.example.data.model.RootDetectionResult
 import com.example.data.model.RootPermissionState
@@ -65,6 +71,17 @@ class NativeLinuxViewModel(private val container: AppContainer) : ViewModel() {
     val selectedPreset: StateFlow<RootfsPreset> = _selectedPreset.asStateFlow()
 
     val rootfsPresets: List<RootfsPreset> = container.installEngine.presets
+
+    val driverPackageGroups: List<DriverPackageGroup> = container.driversEngine.driverPackageGroups
+
+    private val _driverReport = MutableStateFlow<DriverReport?>(null)
+    val driverReport: StateFlow<DriverReport?> = _driverReport.asStateFlow()
+
+    private val _namespaceConfig = MutableStateFlow(NamespaceConfig())
+    val namespaceConfig: StateFlow<NamespaceConfig> = _namespaceConfig.asStateFlow()
+
+    private val _bootState = MutableStateFlow(BootSessionState())
+    val bootState: StateFlow<BootSessionState> = _bootState.asStateFlow()
 
     private val _integrityReport = MutableStateFlow<IntegrityReport?>(null)
     val integrityReport: StateFlow<IntegrityReport?> = _integrityReport.asStateFlow()
@@ -157,11 +174,13 @@ class NativeLinuxViewModel(private val container: AppContainer) : ViewModel() {
             _rootState.value = passiveRoot
             val report = container.probeEngine.runFullProbe(chrootTargetPath, passiveRoot)
             _deviceReport.value = report
+            val drivers = container.driversEngine.scanDrivers(passiveRoot.isGranted)
+            _driverReport.value = drivers
             container.logRepository.log(
                 category = LogCategory.PROBE,
                 severity = LogSeverity.INFO,
-                title = "Device probe completed",
-                message = "Model=${report.model}, ABI=${report.supportedAbis.joinToString()}, Kernel=${report.kernelRelease}, SELinux=${report.seLinuxStatus}, Mode=${report.primaryMode.shortLabel}, Free=${DeviceProbeEngine.formatBytes(report.storage.dataAvailableBytes)}"
+                title = "Device & driver probe completed",
+                message = "Model=${report.model}, ABI=${report.supportedAbis.joinToString()}, Kernel=${report.kernelRelease}, Modules=${drivers.loadedModules.size}, Unshare=${drivers.unshareBinaryPath ?: "unavailable"}, Mode=${report.primaryMode.shortLabel}"
             )
         } catch (ex: Exception) {
             container.logRepository.log(
@@ -525,11 +544,12 @@ class NativeLinuxViewModel(private val container: AppContainer) : ViewModel() {
                         _rootState.value.suBinaryPaths.firstOrNull()
                     )
                 TerminalContext.DEBIAN_CHROOT ->
-                    container.terminalEngine.executeChroot(
-                        settings.value.chrootTargetPath,
-                        cmd,
-                        settings.value.rootTimeoutSeconds,
-                        _rootState.value.suBinaryPaths.firstOrNull()
+                    container.terminalEngine.executeInNamespaceOrChroot(
+                        nsPid = _bootState.value.activePid,
+                        chrootPath = settings.value.chrootTargetPath,
+                        command = cmd,
+                        timeoutSeconds = settings.value.rootTimeoutSeconds,
+                        preferredSuPath = _rootState.value.suBinaryPaths.firstOrNull()
                     )
             }
             if (result.stdout.isNotBlank()) {
@@ -590,6 +610,196 @@ class NativeLinuxViewModel(private val container: AppContainer) : ViewModel() {
                 message = "Configuration persisted to local DataStore."
             )
         }
+    }
+
+    fun updateNamespaceConfig(transform: (NamespaceConfig) -> NamespaceConfig) {
+        _namespaceConfig.value = transform(_namespaceConfig.value)
+    }
+
+    fun installDriverPackageGroup(group: DriverPackageGroup) {
+        val script = ScriptGenerator.installDriversScript(settings.value, group.packages)
+        executeScriptWithRootConfirmation(
+            title = "Install ${group.title}",
+            description = "Installs real Debian ARM64 userspace driver packages inside ${settings.value.chrootTargetPath}:\n${group.packages.joinToString(", ")}",
+            script = script,
+            category = LogCategory.INSTALL,
+            onResult = { output -> _lastXfceAttemptOutput.value = output }
+        )
+    }
+
+    fun bootLinuxWithNamespaces() {
+        val ns = _namespaceConfig.value
+        val script = ScriptGenerator.bootLinuxNamespaceScript(settings.value, ns)
+        val requestedNs = buildList {
+            if (ns.useMountNs) add("mnt")
+            if (ns.useUtsNs) add("uts")
+            if (ns.useIpcNs) add("ipc")
+            if (ns.usePidNs) add("pid")
+            if (ns.useNetNs) add("net")
+            if (ns.useCgroupNs) add("cgroup")
+            if (ns.useUserNs) add("user")
+        }
+
+        if (!_rootState.value.isGranted) {
+            val report = _deviceReport.value
+            val dr = _driverReport.value
+            val stages = listOf(
+                BootStage("root", 1, "Verify Root & UID 0", BootStageStatus.FAILED,
+                    "No granted root session. Legitimate KernelSU / su permission is required for mount namespaces and chroot. NativeLinux never fakes booting."),
+                BootStage("ns", 2, "Probe unshare & Namespaces",
+                    if (dr?.unshareBinaryPath != null) BootStageStatus.OK else BootStageStatus.WARN,
+                    "unshare=${dr?.unshareBinaryPath ?: "not found"}, visible ns=${report?.availableNamespaces?.joinToString().orEmpty().ifBlank { "restricted" }}"),
+                BootStage("mount", 3, "Bind Virtual Filesystems & Drivers", BootStageStatus.SKIPPED, "Blocked at Stage 1 (root required)."),
+                BootStage("rootfs", 4, "Verify Debian ARM64 Rootfs", BootStageStatus.SKIPPED, "Target: ${settings.value.chrootTargetPath}"),
+                BootStage("enter", 5, "Enter Isolated Namespace", BootStageStatus.SKIPPED, "Requested: ${requestedNs.joinToString(", ").ifBlank { "chroot-only" }}"),
+                BootStage("display", 6, "Probe Native Display / XFCE", BootStageStatus.SKIPPED, "No VNC fallback will be used.")
+            )
+            _bootState.value = BootSessionState(
+                isBooting = false,
+                isRunning = false,
+                activePid = null,
+                activeNamespaces = emptyList(),
+                bootMethod = "Blocked — root required",
+                stages = stages,
+                lastError = "Root permission not granted. Tap Request Root on Dashboard or Compatibility first.",
+                lastAttemptAt = System.currentTimeMillis()
+            )
+            viewModelScope.launch {
+                container.logRepository.log(
+                    category = LogCategory.CHROOT,
+                    severity = LogSeverity.WARN,
+                    title = "Boot Linux halted at Stage 1",
+                    message = "Root access not granted. User must approve KernelSU / su before creating namespaces."
+                )
+            }
+            return
+        }
+
+        val action = PendingPrivilegedAction(
+            title = "Boot Linux (Namespaces + Chroot)",
+            description = "Prepares bind-mounts (${requestedNs.joinToString(", ").ifBlank { "chroot" }}), binds selected hardware driver nodes, and boots the Debian ARM64 rootfs on the shared Android kernel.",
+            commandPreview = script,
+            onConfirm = { executeRealBootSequence(script, requestedNs) }
+        )
+        if (settings.value.confirmEveryRootCommand) {
+            _pendingAction.value = action
+        } else {
+            executeRealBootSequence(script, requestedNs)
+        }
+    }
+
+    private fun executeRealBootSequence(script: String, requestedNs: List<String>) {
+        viewModelScope.launch {
+            val dr = _driverReport.value
+            val initialStages = listOf(
+                BootStage("root", 1, "Verify Root & UID 0", BootStageStatus.OK, _rootState.value.uidOutput ?: "uid=0(root)"),
+                BootStage("ns", 2, "Probe unshare & Namespaces", BootStageStatus.OK, "unshare=${dr?.unshareBinaryPath ?: "auto"}"),
+                BootStage("mount", 3, "Bind Virtual Filesystems & Drivers", BootStageStatus.RUNNING, "Executing mount & driver bind-mounts…"),
+                BootStage("rootfs", 4, "Verify Debian ARM64 Rootfs", BootStageStatus.PENDING, settings.value.chrootTargetPath),
+                BootStage("enter", 5, "Enter Isolated Namespace", BootStageStatus.PENDING, requestedNs.joinToString(", ").ifBlank { "chroot-only" }),
+                BootStage("display", 6, "Probe Native Display / XFCE", BootStageStatus.PENDING, "Checking DRM / FB / X11")
+            )
+            _bootState.value = BootSessionState(
+                isBooting = true,
+                stages = initialStages,
+                bootMethod = "Booting…",
+                lastAttemptAt = System.currentTimeMillis()
+            )
+
+            val res = container.rootManager.executeRootCommand(
+                command = script,
+                timeoutSeconds = settings.value.rootTimeoutSeconds.coerceAtLeast(45),
+                preferredSuPath = _rootState.value.suBinaryPaths.firstOrNull()
+            )
+
+            val combined = buildString {
+                appendLine("Exit code: ${res.exitCode}${if (res.timedOut) " (timed out)" else ""}")
+                if (res.stdout.isNotBlank()) appendLine(res.stdout)
+                if (res.stderr.isNotBlank()) appendLine("STDERR:\n${res.stderr}")
+            }.trim()
+
+            val pidMatch = Regex("BOOTED_PID=(\\d+)").find(res.stdout)
+            val bootedPid = pidMatch?.groupValues?.get(1)?.toIntOrNull()
+            val methodLine = Regex("BOOT_METHOD=(.+)").find(res.stdout)?.groupValues?.get(1)?.trim()
+                ?: if (res.exitCode == 0) "Chroot (shared Android kernel)" else "Failed (exit ${res.exitCode})"
+            val hasDisplayNode = res.stdout.contains("DISPLAY_NODE_PRESENT")
+            val missingRootfs = res.stdout.contains("Debian rootfs missing") || res.stderr.contains("Debian rootfs missing")
+
+            val finalStages = listOf(
+                BootStage("root", 1, "Verify Root & UID 0", BootStageStatus.OK, _rootState.value.uidOutput ?: "uid=0(root)"),
+                BootStage("ns", 2, "Probe unshare & Namespaces", BootStageStatus.OK, "unshare=${dr?.unshareBinaryPath ?: "checked via sh"}"),
+                BootStage(
+                    "mount", 3, "Bind Virtual Filesystems & Drivers",
+                    if (res.exitCode == 0) BootStageStatus.OK else if (missingRootfs) BootStageStatus.SKIPPED else BootStageStatus.FAILED,
+                    if (res.exitCode == 0) "dev, devpts, proc, sys, tmp, run + selected driver nodes bound" else if (missingRootfs) "Rootfs missing before mounts" else "See boot output log"
+                ),
+                BootStage(
+                    "rootfs", 4, "Verify Debian ARM64 Rootfs",
+                    if (missingRootfs) BootStageStatus.FAILED else if (res.exitCode == 0) BootStageStatus.OK else BootStageStatus.WARN,
+                    if (missingRootfs) "No rootfs at ${settings.value.chrootTargetPath}. Use Install Debian first." else settings.value.chrootTargetPath
+                ),
+                BootStage(
+                    "enter", 5, "Enter Isolated Namespace",
+                    if (res.exitCode == 0 && bootedPid != null) BootStageStatus.OK else if (res.exitCode == 0) BootStageStatus.WARN else BootStageStatus.FAILED,
+                    when {
+                        bootedPid != null -> "Live PID $bootedPid · $methodLine"
+                        res.exitCode == 0 -> methodLine
+                        else -> "Namespace launch failed (exit ${res.exitCode})"
+                    }
+                ),
+                BootStage(
+                    "display", 6, "Probe Native Display / XFCE",
+                    if (res.exitCode == 0 && hasDisplayNode) BootStageStatus.OK else if (res.exitCode == 0) BootStageStatus.WARN else BootStageStatus.SKIPPED,
+                    when {
+                        res.exitCode == 0 && hasDisplayNode -> "Display node detected — open XFCE Desktop tab to start session."
+                        res.exitCode == 0 -> "Running headless isolated namespace (SurfaceFlinger owns display; no VNC)."
+                        else -> "Skipped due to earlier boot failure."
+                    }
+                )
+            )
+
+            _bootState.value = BootSessionState(
+                isBooting = false,
+                isRunning = res.exitCode == 0 && bootedPid != null,
+                activePid = bootedPid,
+                activeNamespaces = if (res.exitCode == 0) requestedNs else emptyList(),
+                bootMethod = methodLine,
+                stages = finalStages,
+                lastOutput = combined,
+                lastError = if (res.exitCode != 0) combined else null,
+                lastAttemptAt = System.currentTimeMillis()
+            )
+            container.logRepository.log(
+                category = LogCategory.CHROOT,
+                severity = if (res.exitCode == 0) LogSeverity.OK else LogSeverity.ERROR,
+                title = "Boot Linux (exit ${res.exitCode})",
+                message = combined.take(2000)
+            )
+            refreshProbe()
+        }
+    }
+
+    fun stopLinuxNamespace() {
+        val script = ScriptGenerator.stopLinuxNamespaceScript(settings.value)
+        executeScriptWithRootConfirmation(
+            title = "Shutdown Linux Namespace",
+            description = "Stops the booted namespace PID, terminates remaining chroot processes, and unmounts all virtual filesystems and driver binds cleanly.",
+            script = script,
+            category = LogCategory.RECOVERY,
+            onResult = { output ->
+                _lastRecoveryMessage.value = output
+                _bootState.value = BootSessionState(
+                    isBooting = false,
+                    isRunning = false,
+                    activePid = null,
+                    activeNamespaces = emptyList(),
+                    bootMethod = "Stopped cleanly",
+                    stages = emptyList(),
+                    lastOutput = output,
+                    lastAttemptAt = System.currentTimeMillis()
+                )
+            }
+        )
     }
 
     fun resetSettings() {

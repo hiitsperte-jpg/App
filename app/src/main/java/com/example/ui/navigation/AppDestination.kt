@@ -3,6 +3,7 @@ package com.example.ui.navigation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.DeveloperBoard
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.ReceiptLong
@@ -11,6 +12,7 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.ReceiptLong
@@ -32,9 +34,18 @@ enum class AppDestination(
         route = "dashboard",
         title = "Dashboard",
         shortTitle = "Home",
-        subtitle = "System overview & execution mode",
+        subtitle = "System overview & Boot Linux control",
         selectedIcon = Icons.Rounded.Dashboard,
         unselectedIcon = Icons.Outlined.Dashboard,
+        isPrimaryBottomNav = true
+    ),
+    DRIVERS(
+        route = "drivers",
+        title = "Boot & Drivers",
+        shortTitle = "Boot",
+        subtitle = "Namespace boot, kernel modules & driver binds",
+        selectedIcon = Icons.Rounded.DeveloperBoard,
+        unselectedIcon = Icons.Outlined.DeveloperBoard,
         isPrimaryBottomNav = true
     ),
     COMPATIBILITY(
@@ -44,7 +55,7 @@ enum class AppDestination(
         subtitle = "Live hardware, kernel & SELinux probe",
         selectedIcon = Icons.Rounded.Memory,
         unselectedIcon = Icons.Outlined.Memory,
-        isPrimaryBottomNav = true
+        isPrimaryBottomNav = false
     ),
     INSTALL(
         route = "install",
@@ -68,7 +79,7 @@ enum class AppDestination(
         route = "terminal",
         title = "Terminal",
         shortTitle = "Shell",
-        subtitle = "Real Android / Root / Chroot shell",
+        subtitle = "Real Android / Root / NS / Chroot shell",
         selectedIcon = Icons.Rounded.Terminal,
         unselectedIcon = Icons.Outlined.Terminal,
         isPrimaryBottomNav = true

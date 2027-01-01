@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.model.BootSessionState
 import com.example.data.model.DeviceReport
 import com.example.data.model.ExecutionMode
 import com.example.data.model.RootDetectionResult
@@ -85,7 +86,10 @@ import com.example.ui.theme.TextTertiary
 fun DashboardScreen(
     report: DeviceReport?,
     rootState: RootDetectionResult,
+    bootState: BootSessionState,
     artifacts: List<StagedArtifact>,
+    onBootLinux: () -> Unit,
+    onStopLinux: () -> Unit,
     onRequestRoot: () -> Unit,
     onNavigate: (AppDestination) -> Unit
 ) {
@@ -99,7 +103,14 @@ fun DashboardScreen(
     ) {
         item {
             Box(modifier = Modifier.widthIn(max = 920.dp)) {
-                DashboardHeroBanner(report = report, rootState = rootState, onNavigate = onNavigate)
+                DashboardHeroBanner(
+                    report = report,
+                    rootState = rootState,
+                    bootState = bootState,
+                    onBootLinux = onBootLinux,
+                    onStopLinux = onStopLinux,
+                    onNavigate = onNavigate
+                )
             }
         }
 
@@ -353,6 +364,9 @@ fun DashboardScreen(
 private fun DashboardHeroBanner(
     report: DeviceReport?,
     rootState: RootDetectionResult,
+    bootState: BootSessionState,
+    onBootLinux: () -> Unit,
+    onStopLinux: () -> Unit,
     onNavigate: (AppDestination) -> Unit
 ) {
     val previewPainter = if (LocalInspectionMode.current) {
@@ -406,9 +420,19 @@ private fun DashboardHeroBanner(
                         containerColor = BreezeCyanContainer.copy(alpha = 0.85f)
                     )
                     StatusPill(
-                        text = if (rootState.isGranted) "CHROOT CAPABLE" else "SANDBOXED",
-                        color = if (rootState.isGranted) LinuxEmerald else BreezeAmber,
-                        containerColor = if (rootState.isGranted) LinuxEmeraldContainer.copy(alpha = 0.85f) else BreezeAmberContainer.copy(alpha = 0.85f)
+                        text = when {
+                            bootState.isRunning -> "NS PID ${bootState.activePid}"
+                            rootState.isGranted -> "CHROOT CAPABLE"
+                            else -> "SANDBOXED"
+                        },
+                        color = when {
+                            bootState.isRunning || rootState.isGranted -> LinuxEmerald
+                            else -> BreezeAmber
+                        },
+                        containerColor = when {
+                            bootState.isRunning || rootState.isGranted -> LinuxEmeraldContainer.copy(alpha = 0.85f)
+                            else -> BreezeAmberContainer.copy(alpha = 0.85f)
+                        }
                     )
                 }
 
@@ -419,25 +443,38 @@ private fun DashboardHeroBanner(
                         color = TextPrimary
                     )
                     Text(
-                        text = "Debian ARM64 · XFCE · Shared Android Kernel Console",
+                        text = "Debian ARM64 · Namespaces · Drivers · XFCE Console",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary
                     )
                     Spacer(Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { onNavigate(AppDestination.COMPATIBILITY) },
-                            modifier = Modifier.testTag("hero_check_compat_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = BreezeCyan)
-                        ) {
-                            Text("Compatibility")
+                        if (!bootState.isRunning) {
+                            Button(
+                                onClick = {
+                                    onNavigate(AppDestination.DRIVERS)
+                                    onBootLinux()
+                                },
+                                modifier = Modifier.testTag("hero_boot_linux_button"),
+                                colors = ButtonDefaults.buttonColors(containerColor = BreezeCyan)
+                            ) {
+                                Text("Boot Linux")
+                            }
+                        } else {
+                            Button(
+                                onClick = onStopLinux,
+                                modifier = Modifier.testTag("hero_stop_linux_button"),
+                                colors = ButtonDefaults.buttonColors(containerColor = BreezeCoral)
+                            ) {
+                                Text("Shutdown")
+                            }
                         }
                         OutlinedButton(
-                            onClick = { onNavigate(AppDestination.INSTALL) },
-                            modifier = Modifier.testTag("hero_install_button"),
+                            onClick = { onNavigate(AppDestination.DRIVERS) },
+                            modifier = Modifier.testTag("hero_drivers_button"),
                             border = BorderStroke(1.dp, PlasmaOutline)
                         ) {
-                            Text("Install Debian", color = TextPrimary)
+                            Text("Drivers & NS", color = TextPrimary)
                         }
                     }
                 }
